@@ -1,0 +1,14 @@
+name: moat-wading
+display-name: Moat Wading
+type: module
+version: 1.0.19
+author: Monsterfish
+meta:
+  version: 1.0.14
+game: [SHC==1.41, SHCE==1.41]
+dependencies:
+  framework: ^3.0.8
+  frontend: ^1.0.2
+tags:
+- behavior
+- balance
