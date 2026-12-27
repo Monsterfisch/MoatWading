@@ -1,0 +1,16 @@
+meta:
+  version: 1.0.0
+config-sparse:
+  modules:
+    moat-wading:
+      config:
+        enabled:
+          contents:
+            suggested-value: true
+        aiWalls:
+          contents:
+            suggested-value: true
+        fillMoats:
+          contents:
+            suggested-value: true
+  plugins: {}
