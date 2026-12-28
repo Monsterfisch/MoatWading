@@ -700,6 +700,7 @@ local function enable(self, config)
       local rowStart = core.readInteger(pick + WALL_PICK_ROW_START)
       local blocked = core.allocate(TILES * 4, true)
       local state = core.allocate(16, true)
+      local stamps = core.allocate(TILES * 4, true)
 
       local wrapper = assemble(templates.wallReach, {
         ORIGINAL = (call + 5 + core.readInteger(call + 1)) & 0xFFFFFFFF,
@@ -712,7 +713,7 @@ local function enable(self, config)
         LAST_PLAYER = state + 4,
         LAST_START = state + 8,
         PASS = state + 12,
-        STAMPS = core.allocate(TILES * 4, true),
+        STAMPS = stamps,
         PATHFINDER = core.readInteger(area + WALL_AREA_PATHFINDER),
         Y_OF_TILE = yOfTile,
         ROW_START = rowStart,
@@ -743,6 +744,18 @@ local function enable(self, config)
       patches[#patches + 1] = { call, { 0xE8, core.itob(core.getRelativeAddress(call, wrapper, -5)) } }
       jumpTo(pick + WALL_PICK_SITE, pickCode, WALL_PICK_SIZE)
       jumpTo(fail + WALL_FAIL_SITE, failCode, WALL_FAIL_SIZE)
+      -- Moat spots on hold and the moat flood's answers belong to one game: Map Extensions
+      -- calls this after every map or save it loads.
+      local function newGame()
+        core.setMemory(blocked, 0, TILES * 4)
+        core.setMemory(stamps, 0, TILES * 4)
+        core.setMemory(state, 0, 16)
+      end
+      modules["map-extensions"]:registerSection(MODULE_NAME, {
+        initialize = newGame,
+        deserialize = newGame,
+        serialize = function() end,
+      })
       log(INFO, "Moat Wading: AI foot soldiers attack walls through moats.")
     end) end
 
