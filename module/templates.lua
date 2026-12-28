@@ -116,7 +116,8 @@ leave_unit:
 -- route found is the quickest. ROUNDS: per tile the weighted search's number (WEIGHTED, see
 -- newWeighted) << 16 + rounds left, so a tile's wait starts afresh in every weighted search.
 -- COST 1 (all the game's own searches) is the plain search; COST 0 keeps out of water.
--- A weighted search that has put tiles back more than BUDGET times gives up (not found).
+-- A weighted search that has put tiles back more than REQUEUE_LIMIT times gives up (not found):
+-- the probe sets the limit for its comparison, the actual route has none.
 templates.reach = [[
   mov [esp + 0x14], edx
   mov dword [STAGE], 2
@@ -138,7 +139,8 @@ have_wait:
   test bx, bx
   jz compare
   inc dword [REQUEUES]
-  cmp dword [REQUEUES], BUDGET
+  mov edi, [REQUEUES]
+  cmp edi, [REQUEUE_LIMIT]
   ja give_up
   movzx ebp, bx
   dec ebx
@@ -174,6 +176,7 @@ give_up:
 -- After 0xFFFF searches the numbers start again at 1 and ROUNDS is cleared.
 templates.newWeighted = [[
   mov dword [REQUEUES], 0
+  mov dword [REQUEUE_LIMIT], 0xFFFFFFFF
   inc dword [WEIGHTED]
   cmp dword [WEIGHTED], 0xFFFF
   jbe weighted_ok
@@ -525,7 +528,8 @@ keep_found:
 -- selected soldier (ebp, a unit index, <= 0 for none) can reach the tile, esi = the tile's
 -- wall/keep flags. When ebx is 0 the cursor turns into "can't go there" and a click sends no
 -- order at all. A foot soldier gets 1 for moat water or open ground (area not 0) too.
--- The search's answer is kept for the same soldier, tile and target for CURSOR_TICKS game ticks.
+-- The search's answer is kept for the same soldier, tile and target for CURSOR_TICKS game ticks,
+-- but not when the button goes up after a click (RELEASED, CLICK_STARTED): that sends the order.
 templates.cursor = [[
 if DEBUG = 1
   mov [LOG_BEFORE], ebx
@@ -555,6 +559,11 @@ end if
   jne cursor_search
   cmp edx, [CACHE_FROM]
   jne cursor_search
+  cmp dword [RELEASED], 0
+  je hover
+  cmp dword [CLICK_STARTED], 0
+  jne cursor_search
+hover:
   push eax
   mov eax, [TICKS]
   sub eax, [CACHE_TICK]
@@ -638,6 +647,8 @@ templates.humanOrder = [[
 -- 1. Walk straight at the target over path links. If that works no route is shorter: no.
 -- 2. No moat water anywhere on the map (looked up once per game tick, WATER_TICK): no.
 -- 3. The quickest route, water steps counted at the unit's own cost. None, or a dry one: no.
+--    When that search puts tiles back more than BUDGET times, the plain moat search's route
+--    (every step counted as 1) stands in for it.
 -- 4. The same search kept out of water, up to 100 + DETOUR % of the time found in 3 (so it
 --    stays small). It arrives: no. Otherwise yes, with the cost left in PCOST for the route.
 -- Both searches count alike, so their times compare. (Up to 1.0.17 the way round came from
@@ -726,9 +737,17 @@ water_known:
   mov [PCOST], eax
   mov [COST], eax
   call NEW_WEIGHTED
+  mov dword [REQUEUE_LIMIT], BUDGET
+  call search
+  test eax, eax
+  jnz wade_found
+  cmp dword [REQUEUES], BUDGET
+  jbe probe_done
+  mov dword [COST], 1
   call search
   test eax, eax
   jz probe_done
+wade_found:
   mov ebx, [TARGET]
   movzx eax, word [ebx*2 + DISTANCES]
   mov [WADE_STEPS], eax

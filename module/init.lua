@@ -161,6 +161,10 @@ local CURSOR_SIZE = 6
 -- sub eax, [edx*4 + rows] (+0x4D, operand +0x50)
 local CURSOR_Y_OF_TILE = 0x46
 local CURSOR_ROWS = 0x50
+-- ... and where its click is sent when the button goes up: cmp [draggingStopped], edi / je /
+-- cmp eax, edi / mov [click started], edi / je. Only read.
+local AOB_CLICK_RELEASE = "39 3D ? ? ? ? 0F 84 ? ? ? ? 3B C7 89 3D ? ? ? ? 0F 84"
+local CLICK_RELEASED, CLICK_STARTED = 2, 16
 local CURSOR_XY_BYTES = { [0x42] = 0x0F, [0x43] = 0xBF, [0x44] = 0x0C, [0x45] = 0x45,
   [0x4A] = 0x8D, [0x4B] = 0x14, [0x4C] = 0x49, [0x4D] = 0x2B, [0x4E] = 0x04, [0x4F] = 0x95 }
 -- giveTribeMoveInstruction: mov [PathFindingState+0x98], 0 / add [tribe counter], 1 /
@@ -570,6 +574,7 @@ local function enable(self, config)
       expectByte(pick + SEARCH_PICK_AFTER + index - 1, byte, "doPathfinding after its searches")
     end
     local cursor = scan(AOB_CURSOR, "the troops' move cursor")
+    local release = scan(AOB_CLICK_RELEASE, "the move cursor's click")
     for offset, byte in pairs(CURSOR_XY_BYTES) do
       expectByte(cursor + offset, byte, "the move cursor's tile to x / y")
     end
@@ -586,9 +591,9 @@ local function enable(self, config)
     core.writeInteger(limit, REACH)
     local ticks = core.readInteger(scan(AOB_TICKS, "the game tick counter") + TICKS_OPERAND)
     local rounds, weighted, waterTick, cacheTile = core.allocate(TILES * 4, true), cell(), cell(), cell()
-    local requeues = cell()
+    local requeues, requeueLimit = cell(), cell()
     local newWeighted = assemble(templates.newWeighted, {
-      ROUNDS = rounds, WEIGHTED = weighted, REQUEUES = requeues, TILES = TILES,
+      ROUNDS = rounds, WEIGHTED = weighted, REQUEUES = requeues, REQUEUE_LIMIT = requeueLimit, TILES = TILES,
     })
     -- Every map or save load starts these afresh (Map Extensions calls these functions).
     local resets = { function()
@@ -606,7 +611,7 @@ local function enable(self, config)
     local links = core.readInteger(moatSearch + MOAT_SEARCH_LINKS)
     jumpTo(reach, assemble(templates.reach, {
       STAGE = stage, COST = cost, LIMIT = limit, TILE_FLAGS = flags, TILES = TILES,
-      ROUNDS = rounds, WEIGHTED = weighted, REQUEUES = requeues, BUDGET = PROBE_TILES,
+      ROUNDS = rounds, WEIGHTED = weighted, REQUEUES = requeues, REQUEUE_LIMIT = requeueLimit,
       DISTANCES = distances,
       ADVANCE = moatSearch + MOAT_SEARCH_ADVANCE, RESUME = reach + REACH_SIZE,
     }), REACH_SIZE)
@@ -623,6 +628,7 @@ local function enable(self, config)
       WADE_STEPS = cell(), LAND_STEPS = cell(),
       PROBE_TILES = PROBE_TILES, PATHFINDER = pathfinder, MOAT_SEARCH = moatSearch,
       REACH = REACH, DETOUR = detour, NEW_WEIGHTED = newWeighted,
+      REQUEUES = requeues, REQUEUE_LIMIT = requeueLimit, BUDGET = PROBE_TILES,
       TICKS = ticks, WATER_TICK = waterTick, WATER_SEEN = cell(),
     }))
     jumpTo(across, assemble(templates.moveAcross, with({
@@ -653,6 +659,7 @@ local function enable(self, config)
       CACHE_TILE = cacheTile, CACHE_UNIT = core.allocate(4, true),
       CACHE_FROM = core.allocate(4, true), CACHE_RESULT = core.allocate(4, true),
       CACHE_TICK = cell(), TICKS = ticks, CURSOR_TICKS = CURSOR_TICKS,
+      RELEASED = core.readInteger(release + CLICK_RELEASED), CLICK_STARTED = core.readInteger(release + CLICK_STARTED),
       CURSOR_TILES = PROBE_TILES, PATHFINDER = pathfinder, MOAT_SEARCH = moatSearch,
       Y_OF_TILE = core.readInteger(cursor + CURSOR_Y_OF_TILE),
       ROWS = core.readInteger(cursor + CURSOR_ROWS),
