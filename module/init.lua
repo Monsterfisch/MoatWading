@@ -202,6 +202,7 @@ local MOAT_STEP_SIZE = 12
 local MOAT_STEP_FLAGS, MOAT_STEP_DX, MOAT_STEP_DY = 0x12 + 3, 0xF8 + 4, 0x11F + 4
 local CORNER_BLOCKERS = 0x0A5015B1   -- what the game keeps a unit stepping out of the moat from
 local PROBE_TILES = 100000     -- tiles each test search looks at, at most (the game's own limit)
+local CURSOR_TICKS = 10        -- a cursor answer is searched again after this many game ticks
 -- setDestinationForUnit: mov eax, [esp+0x20] / cmp eax, edx / je <same area> / cmp [climbIsIllegal]
 local AOB_SAME_AREA = "8B 44 24 20 3B C2 0F 84 ? ? ? ? 39 1D ? ? ? ? 0F 84"
 local SAME_AREA_SIZE = 12
@@ -583,6 +584,20 @@ local function enable(self, config)
     local cost, limit, stage = cell(), cell(), cell()
     core.writeInteger(cost, 1)
     core.writeInteger(limit, REACH)
+    local ticks = core.readInteger(scan(AOB_TICKS, "the game tick counter") + TICKS_OPERAND)
+    local rounds, weighted, waterTick, cacheTile = core.allocate(TILES * 4, true), cell(), cell(), cell()
+    local requeues = cell()
+    local newWeighted = assemble(templates.newWeighted, {
+      ROUNDS = rounds, WEIGHTED = weighted, REQUEUES = requeues, TILES = TILES,
+    })
+    -- Every map or save load starts these afresh (Map Extensions calls these functions).
+    local resets = { function()
+      core.setMemory(rounds, 0, TILES * 4)
+      core.writeInteger(weighted, 0)
+      core.writeInteger(waterTick, -1)
+      core.writeInteger(cacheTile, -1)
+    end }
+    resets[1]()
     local parent = core.allocate(TILES * 4, true)
     local rows = core.readInteger(moatSearch + MOAT_SEARCH_ROWS[1] + 6)
     local distances = core.readInteger(moatSearch + MOAT_SEARCH_STEPS[1] + 4)
@@ -591,7 +606,8 @@ local function enable(self, config)
     local links = core.readInteger(moatSearch + MOAT_SEARCH_LINKS)
     jumpTo(reach, assemble(templates.reach, {
       STAGE = stage, COST = cost, LIMIT = limit, TILE_FLAGS = flags, TILES = TILES,
-      ROUNDS = core.allocate(TILES * 4, true), LAST_GEN = cell(), DISTANCES = distances,
+      ROUNDS = rounds, WEIGHTED = weighted, REQUEUES = requeues, BUDGET = PROBE_TILES,
+      DISTANCES = distances,
       ADVANCE = moatSearch + MOAT_SEARCH_ADVANCE, RESUME = reach + REACH_SIZE,
     }), REACH_SIZE)
     jumpTo(moatSearch + MOAT_SEARCH_REACHED, assemble(templates.reached, {
@@ -606,7 +622,8 @@ local function enable(self, config)
       COST_OF = costOf, START = cell(), TARGET = cell(), RESULT = cell(),
       WADE_STEPS = cell(), LAND_STEPS = cell(),
       PROBE_TILES = PROBE_TILES, PATHFINDER = pathfinder, MOAT_SEARCH = moatSearch,
-      REACH = REACH, DETOUR = detour,
+      REACH = REACH, DETOUR = detour, NEW_WEIGHTED = newWeighted,
+      TICKS = ticks, WATER_TICK = waterTick, WATER_SEEN = cell(),
     }))
     jumpTo(across, assemble(templates.moveAcross, with({
       UNITS = unitTypeAt - UNIT_TYPE,
@@ -633,15 +650,16 @@ local function enable(self, config)
       AREA_MAP = areaMap,
       UNIT_TILE_AT = unitTypeAt - UNIT_TYPE + UNIT_TILE,
       UNIT_X_AT = unitTypeAt - UNIT_TYPE + UNIT_X, UNIT_Y_AT = unitTypeAt - UNIT_TYPE + UNIT_Y,
-      CACHE_TILE = core.allocate(4, true), CACHE_UNIT = core.allocate(4, true),
+      CACHE_TILE = cacheTile, CACHE_UNIT = core.allocate(4, true),
       CACHE_FROM = core.allocate(4, true), CACHE_RESULT = core.allocate(4, true),
+      CACHE_TICK = cell(), TICKS = ticks, CURSOR_TICKS = CURSOR_TICKS,
       CURSOR_TILES = PROBE_TILES, PATHFINDER = pathfinder, MOAT_SEARCH = moatSearch,
       Y_OF_TILE = core.readInteger(cursor + CURSOR_Y_OF_TILE),
       ROWS = core.readInteger(cursor + CURSOR_ROWS),
       RESUME = cursor + CURSOR_SIZE,
     })), CURSOR_SIZE)
     jumpTo(pick, assemble(templates.searchPick, {
-      FORCE = force, MOAT_SEARCH = moatSearch, COST = cost,
+      FORCE = force, MOAT_SEARCH = moatSearch, COST = cost, NEW_WEIGHTED = newWeighted,
       USUAL_COST = math.max(1, (USUAL_SPEED + MARSH_DELAY) * 100 // (percent * USUAL_SPEED)),
       ROWS = rows, DISTANCES = distances, VISITED = visited, PARENT = parent,
       AFTER = pick + SEARCH_PICK_AFTER, RESUME = pick + SEARCH_PICK_SIZE,
@@ -695,7 +713,6 @@ local function enable(self, config)
         expectByte(nextEntry + index - 1, byte, "findEnemyWalls' next entry")
       end
       local fail = scan(AOB_WALL_FAIL, "assignAttackTargetsForTribe's failed order")
-      local ticks = core.readInteger(scan(AOB_TICKS, "the game tick counter") + TICKS_OPERAND)
       local yOfTile = core.readInteger(pick + WALL_PICK_Y_OF_TILE)
       local rowStart = core.readInteger(pick + WALL_PICK_ROW_START)
       local blocked = core.allocate(TILES * 4, true)
@@ -744,18 +761,12 @@ local function enable(self, config)
       patches[#patches + 1] = { call, { 0xE8, core.itob(core.getRelativeAddress(call, wrapper, -5)) } }
       jumpTo(pick + WALL_PICK_SITE, pickCode, WALL_PICK_SIZE)
       jumpTo(fail + WALL_FAIL_SITE, failCode, WALL_FAIL_SIZE)
-      -- Moat spots on hold and the moat flood's answers belong to one game: Map Extensions
-      -- calls this after every map or save it loads.
-      local function newGame()
+      -- Moat spots on hold and the moat flood's answers belong to one game.
+      resets[#resets + 1] = function()
         core.setMemory(blocked, 0, TILES * 4)
         core.setMemory(stamps, 0, TILES * 4)
         core.setMemory(state, 0, 16)
       end
-      modules["map-extensions"]:registerSection(MODULE_NAME, {
-        initialize = newGame,
-        deserialize = newGame,
-        serialize = function() end,
-      })
       log(INFO, "Moat Wading: AI foot soldiers attack walls through moats.")
     end) end
 
@@ -803,6 +814,14 @@ local function enable(self, config)
         RESUME = speed + SPEED_SITE + SPEED_SIZE,
       }), SPEED_SIZE)
     end
+    local function newGame()
+      for _, reset in ipairs(resets) do reset() end
+    end
+    modules["map-extensions"]:registerSection(MODULE_NAME, {
+      initialize = newGame,
+      deserialize = newGame,
+      serialize = function() end,
+    })
     for _, patch in ipairs(patches) do core.writeCode(patch[1], patch[2]) end
   end)
   patches = {}

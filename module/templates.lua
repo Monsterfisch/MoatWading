@@ -113,10 +113,10 @@ leave_unit:
 -- queue (a step later each time) until the slow step is over: a step into, within or out of the
 -- moat takes COST steps' time. After COST - 1 rounds the tile spreads to water (STAGE 1), after
 -- as many again to land (STAGE 2). So tiles are still reached in order of time and the first
--- route found is the quickest. ROUNDS: per tile the search's number << 16 + rounds left.
+-- route found is the quickest. ROUNDS: per tile the weighted search's number (WEIGHTED, see
+-- newWeighted) << 16 + rounds left, so a tile's wait starts afresh in every weighted search.
 -- COST 1 (all the game's own searches) is the plain search; COST 0 keeps out of water.
--- The game starts its search numbers again at 1 after 32000 (and clears its own per-tile
--- numbers then); ROUNDS is cleared when the number goes down (LAST_GEN).
+-- A weighted search that has put tiles back more than BUDGET times gives up (not found).
 templates.reach = [[
   mov [esp + 0x14], edx
   mov dword [STAGE], 2
@@ -124,21 +124,7 @@ templates.reach = [[
   jbe compare
   test dword [ecx*4 + TILE_FLAGS], 0x40000000
   jz compare
-  movzx edi, word [esi + 4]
-  cmp edi, [LAST_GEN]
-  jae same_numbers
-  push eax
-  push ecx
-  xor eax, eax
-  mov ecx, TILES
-  mov edi, ROUNDS
-  cld
-  rep stosd
-  pop ecx
-  pop eax
-  movzx edi, word [esi + 4]
-same_numbers:
-  mov [LAST_GEN], edi
+  mov edi, [WEIGHTED]
   mov ebx, [ecx*4 + ROUNDS]
   mov ebp, ebx
   shr ebp, 16
@@ -151,6 +137,9 @@ same_numbers:
 have_wait:
   test bx, bx
   jz compare
+  inc dword [REQUEUES]
+  cmp dword [REQUEUES], BUDGET
+  ja give_up
   movzx ebp, bx
   dec ebx
   mov [ecx*4 + ROUNDS], ebx
@@ -175,6 +164,29 @@ tail_ok:
 compare:
   cmp eax, [LIMIT]
   jmp RESUME
+give_up:
+  cmp eax, -1
+  jmp RESUME
+]]
+
+-- Called before every weighted search (COST above 1): its own number for ROUNDS, counted only by
+-- the simulation's searches (the cursor's plain searches do not count), and its put-back count.
+-- After 0xFFFF searches the numbers start again at 1 and ROUNDS is cleared.
+templates.newWeighted = [[
+  mov dword [REQUEUES], 0
+  inc dword [WEIGHTED]
+  cmp dword [WEIGHTED], 0xFFFF
+  jbe weighted_ok
+  pushad
+  xor eax, eax
+  mov ecx, TILES
+  mov edi, ROUNDS
+  cld
+  rep stosd
+  popad
+  mov dword [WEIGHTED], 1
+weighted_ok:
+  ret
 ]]
 
 -- ... and where it reaches a new tile: the 7 bytes movzx edx, word [esi+0x1BB14]. ecx = the
@@ -513,6 +525,7 @@ keep_found:
 -- selected soldier (ebp, a unit index, <= 0 for none) can reach the tile, esi = the tile's
 -- wall/keep flags. When ebx is 0 the cursor turns into "can't go there" and a click sends no
 -- order at all. A foot soldier gets 1 for moat water or open ground (area not 0) too.
+-- The search's answer is kept for the same soldier, tile and target for CURSOR_TICKS game ticks.
 templates.cursor = [[
 if DEBUG = 1
   mov [LOG_BEFORE], ebx
@@ -542,6 +555,12 @@ end if
   jne cursor_search
   cmp edx, [CACHE_FROM]
   jne cursor_search
+  push eax
+  mov eax, [TICKS]
+  sub eax, [CACHE_TICK]
+  cmp eax, CURSOR_TICKS
+  pop eax
+  jae cursor_search
   cmp dword [CACHE_RESULT], 0
   jne can_wade
   jmp resume_cursor
@@ -549,6 +568,10 @@ cursor_search:
   mov [CACHE_TILE], eax
   mov [CACHE_UNIT], ebp
   mov [CACHE_FROM], edx
+  push eax
+  mov eax, [TICKS]
+  mov [CACHE_TICK], eax
+  pop eax
   pushad
   push 0
   push CURSOR_TILES
@@ -613,7 +636,7 @@ templates.humanOrder = [[
 
 -- probe(x, y, x2, y2, unit), stdcall, returns 1 when wading is worth it. Cheapest test first:
 -- 1. Walk straight at the target over path links. If that works no route is shorter: no.
--- 2. No moat water anywhere on the map: no.
+-- 2. No moat water anywhere on the map (looked up once per game tick, WATER_TICK): no.
 -- 3. The quickest route, water steps counted at the unit's own cost. None, or a dry one: no.
 -- 4. The same search kept out of water, up to 100 + DETOUR % of the time found in 3 (so it
 --    stays small). It arrives: no. Otherwise yes, with the cost left in PCOST for the route.
@@ -680,19 +703,29 @@ walk_step:
   add eax, ecx
   jmp walk
 walk_blocked:
+  mov eax, [TICKS]
+  cmp eax, [WATER_TICK]
+  je water_known
+  mov [WATER_TICK], eax
+  mov dword [WATER_SEEN], 0
   xor eax, eax
 find_water:
   test dword [eax*4 + TILE_FLAGS], 0x40000000
-  jnz has_water
+  jnz water_found
   inc eax
   cmp eax, TILES
   jb find_water
-  jmp probe_done
-has_water:
+  jmp water_known
+water_found:
+  mov dword [WATER_SEEN], 1
+water_known:
+  cmp dword [WATER_SEEN], 0
+  je probe_done
   mov esi, [ebp + 24]
   call COST_OF
   mov [PCOST], eax
   mov [COST], eax
+  call NEW_WEIGHTED
   call search
   test eax, eax
   jz probe_done
@@ -933,6 +966,7 @@ moat_mode_on:
   mov [COST], eax
   mov dword [FORCE], 0
 search:
+  call NEW_WEIGHTED
   push 0
   push 100000
   push dword [esi + 0x14]
