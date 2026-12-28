@@ -649,7 +649,9 @@ templates.humanOrder = [[
 -- 3. The quickest route, water steps counted at the unit's own cost. None, or a dry one: no.
 --    When that search puts tiles back more than BUDGET times, the plain moat search's route
 --    (every step counted as 1) stands in for it, its steps times the unit's cost as the time.
---    That is no less than the quickest route's time, so step 4 finds every dry route within it.
+--    That is no less than the quickest route's time: when step 4 finds no dry route within it,
+--    yes. When it finds one, the quickest route is searched without the limit and 3 and 4 run
+--    again with its time.
 -- 4. The same search kept out of water, up to 100 + DETOUR % of the time found in 3 (so it
 --    stays small). It arrives: no. Otherwise yes, with the cost left in PCOST for the route.
 -- Both searches count alike, so their times compare. (Up to 1.0.17 the way round came from
@@ -780,6 +782,18 @@ have_limit:
   call search
   test eax, eax
   jz probe_wade
+  mov eax, [REQUEUES]
+  cmp eax, [REQUEUE_LIMIT]
+  jbe land_found
+  call NEW_WEIGHTED
+  mov eax, [PCOST]
+  mov [COST], eax
+  mov dword [LIMIT], REACH
+  call search
+  test eax, eax
+  jnz wade_found
+  jmp probe_done
+land_found:
   mov eax, [TARGET]
   movzx eax, word [eax*2 + DISTANCES]
   mov [LAND_STEPS], eax
