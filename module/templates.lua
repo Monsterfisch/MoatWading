@@ -115,6 +115,8 @@ leave_unit:
 -- as many again to land (STAGE 2). So tiles are still reached in order of time and the first
 -- route found is the quickest. ROUNDS: per tile the search's number << 16 + rounds left.
 -- COST 1 (all the game's own searches) is the plain search; COST 0 keeps out of water.
+-- The game starts its search numbers again at 1 after 32000 (and clears its own per-tile
+-- numbers then); ROUNDS is cleared when the number goes down (LAST_GEN).
 templates.reach = [[
   mov [esp + 0x14], edx
   mov dword [STAGE], 2
@@ -122,10 +124,24 @@ templates.reach = [[
   jbe compare
   test dword [ecx*4 + TILE_FLAGS], 0x40000000
   jz compare
+  movzx edi, word [esi + 4]
+  cmp edi, [LAST_GEN]
+  jae same_numbers
+  push eax
+  push ecx
+  xor eax, eax
+  mov ecx, TILES
+  mov edi, ROUNDS
+  cld
+  rep stosd
+  pop ecx
+  pop eax
+  movzx edi, word [esi + 4]
+same_numbers:
+  mov [LAST_GEN], edi
   mov ebx, [ecx*4 + ROUNDS]
   mov ebp, ebx
   shr ebp, 16
-  movzx edi, word [esi + 4]
   cmp ebp, edi
   je have_wait
   mov ebx, edi

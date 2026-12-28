@@ -591,7 +591,7 @@ local function enable(self, config)
     local links = core.readInteger(moatSearch + MOAT_SEARCH_LINKS)
     jumpTo(reach, assemble(templates.reach, {
       STAGE = stage, COST = cost, LIMIT = limit, TILE_FLAGS = flags, TILES = TILES,
-      ROUNDS = core.allocate(TILES * 4, true), DISTANCES = distances,
+      ROUNDS = core.allocate(TILES * 4, true), LAST_GEN = cell(), DISTANCES = distances,
       ADVANCE = moatSearch + MOAT_SEARCH_ADVANCE, RESUME = reach + REACH_SIZE,
     }), REACH_SIZE)
     jumpTo(moatSearch + MOAT_SEARCH_REACHED, assemble(templates.reached, {
