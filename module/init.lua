@@ -56,12 +56,12 @@ local templates = require("templates")
 local MODULE_NAME = "moat-wading"
 
 local DEFAULTS = {
-  enabled = true,
+  enabled = false,
   wadeSpeed = 50,
   heavyWadeSpeed = 33,
   detour = 300,
-  aiWalls = true,
-  fillMoats = true,
+  aiWalls = false,
+  fillMoats = false,
   logOrders = false,
 }
 
@@ -320,12 +320,24 @@ local function assemble(script, values)
   return core.allocateAssembly(script, used)
 end
 
+-- Code writes wait in `patches` until every site of their feature is found (see enable).
+local patches = {}
+
 local function jumpTo(address, target, size)
   local code = { 0xE9, core.itob(core.getRelativeAddress(address, target, -5)) }
   for _ = 6, size do
     code[#code + 1] = 0x90
   end
-  core.writeCode(address, code)
+  patches[#patches + 1] = { address, code }
+end
+
+-- Runs one optional feature; when one of its sites is missing, its patches are dropped.
+local function optional(name, install)
+  local mark = #patches
+  local ok, problem = pcall(install)
+  if ok then return end
+  for index = #patches, mark + 1, -1 do patches[index] = nil end
+  log(ERROR, "Moat Wading: " .. name .. " is off: " .. tostring(problem))
 end
 
 -- A cdecl function with no arguments that runs `callback` in lua (only for the log).
@@ -672,7 +684,7 @@ local function enable(self, config)
       }), HUMAN_ORDER_SIZE)
     end
 
-    if setting(config, "aiWalls") then
+    if setting(config, "aiWalls") then optional("AI walls through moats", function()
       local area = scan(AOB_WALL_AREA, "the AI wall list's area test")
       local call = area + WALL_AREA_CALL
       expectByte(call, 0xE8, "the AI wall list's area test")
@@ -728,14 +740,14 @@ local function enable(self, config)
         LOGICAL_STATE = core.readInteger(fail + WALL_FAIL_STATE),
         RESUME = fail + WALL_FAIL_SITE + WALL_FAIL_SIZE,
       })
-      core.writeCode(call, { 0xE8, core.itob(core.getRelativeAddress(call, wrapper, -5)) })
+      patches[#patches + 1] = { call, { 0xE8, core.itob(core.getRelativeAddress(call, wrapper, -5)) } }
       jumpTo(pick + WALL_PICK_SITE, pickCode, WALL_PICK_SIZE)
       jumpTo(fail + WALL_FAIL_SITE, failCode, WALL_FAIL_SIZE)
       log(INFO, "Moat Wading: AI foot soldiers attack walls through moats.")
-    end
+    end) end
 
     local fill = 0
-    if setting(config, "fillMoats") then
+    if setting(config, "fillMoats") then optional("filling enemy moats", function()
       local diggers = core.allocate(TYPE_COUNT, true)
       for _, kind in ipairs(DIGGER_TYPES) do core.writeByte(diggers + kind, 1) end
       local search = scan(AOB_FILL_SEARCH, "findNearestFriendlyMoatTileForDigging")
@@ -759,7 +771,7 @@ local function enable(self, config)
       for name, offset in pairs(FILL_FIELDS) do fillValues[name] = offset end
       fill = assemble(templates.fill, fillValues)
       log(INFO, "Moat Wading: diggers fill enemy moats instead of wading.")
-    end
+    end) end
 
     do
       jumpTo(speed + SPEED_SITE, assemble(templates.speed, {
@@ -778,7 +790,9 @@ local function enable(self, config)
         RESUME = speed + SPEED_SITE + SPEED_SIZE,
       }), SPEED_SIZE)
     end
+    for _, patch in ipairs(patches) do core.writeCode(patch[1], patch[2]) end
   end)
+  patches = {}
   if not ok then
     log(ERROR, "Moat Wading could not start: " .. tostring(problem))
     return
