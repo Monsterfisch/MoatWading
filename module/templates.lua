@@ -648,7 +648,8 @@ templates.humanOrder = [[
 -- 2. No moat water anywhere on the map (looked up once per game tick, WATER_TICK): no.
 -- 3. The quickest route, water steps counted at the unit's own cost. None, or a dry one: no.
 --    When that search puts tiles back more than BUDGET times, the plain moat search's route
---    (every step counted as 1) stands in for it.
+--    (every step counted as 1) stands in for it, its steps times the unit's cost as the time.
+--    That is no less than the quickest route's time, so step 4 finds every dry route within it.
 -- 4. The same search kept out of water, up to 100 + DETOUR % of the time found in 3 (so it
 --    stays small). It arrives: no. Otherwise yes, with the cost left in PCOST for the route.
 -- Both searches count alike, so their times compare. (Up to 1.0.17 the way round came from
@@ -762,6 +763,10 @@ trace_loop:
   jnz trace_loop
   jmp probe_done
 route_wet:
+  cmp dword [COST], 1
+  jne have_time
+  imul eax, [PCOST]
+have_time:
   imul eax, eax, 100 + DETOUR
   xor edx, edx
   mov ecx, 100
