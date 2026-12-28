@@ -1,6 +1,6 @@
 enabled: "Fußsoldaten können durch Burggräben waten"
 enabled_tooltip: "Fußsoldaten können durch Burggräben laufen, wenn es keinen anderen Weg gibt. Ritter, berittene Bogenschützen und Belagerungsgeräte bleiben blockiert. Gilt gleich für Spieler und KI."
-balance_changes: "Balanceänderungen"
+balance_changes: "Balance-Änderungen"
 cat_units: "Einheitenbewegung"
 tags.behavior: "Verhalten"
 tags.balance: "Balance"
