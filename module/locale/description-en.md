@@ -11,4 +11,3 @@ Foot soldiers can walk through moats. They move slowly there, like in a marsh.
 - Player and AI units follow the same rules.
 - **Moat speed**: in % of marsh speed, 50 by default (twice as slow as a marsh). **Heavy armour** (pikemen, swordsmen, Arabian swordsmen, the lord): 33 by default (three times as slow). Applies as soon as a soldier steps into the water.
 - Your own moat too: where a gate leads round, foot soldiers wade only when walking round through a gate takes much longer, counting how slow they are in the water (setting, at least 4 times as long by default).
-- **AI attacks walls through moats**: AI foot soldiers attack walls from inside a full moat. Knights and siege engines still need dry ground. A foot soldier that cannot reach its spot in the moat is not lost; the spot is skipped for a while.

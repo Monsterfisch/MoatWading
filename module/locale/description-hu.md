@@ -11,4 +11,3 @@ A gyalogosok átkelhetnek a várárkokon. Ott lassan haladnak, akárcsak a mocs�
 - A játékos és az MI egységeire ugyanazok a szabályok vonatkoznak.
 - **Sebesség várárokban**: a mocsári sebesség %-ában, alapértelmezésben 50 (kétszer olyan lassú, mint mocsárban). **Nehéz páncél** (pikások, kardforgatók, arab kardforgatók, a lord): alapértelmezésben 33 (háromszor olyan lassú). Rögtön életbe lép, amint a katona vízbe lép.
 - A saját várárkodban is: ahol kapu vezet körbe, a gyalogosok csak akkor gázolnak át, ha a kapun keresztüli kerülő sokkal tovább tart, a vízbeli lassúságukat is beleszámítva (beállítás, alapértelmezésben legalább 4-szer annyi idő).
-- **Az MI várárkokon át támadja a falakat**: az MI gyalogosai teli várárokból támadják a falakat. A lovagoknak és ostromgépeknek továbbra is száraz talaj kell. Az a gyalogos, amelyik nem éri el a helyét a várárokban, nem vész el; az adott hely egy időre kimarad.

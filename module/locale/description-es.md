@@ -11,4 +11,3 @@ Los soldados de a pie pueden cruzar fosos caminando. Allí se mueven despacio, c
 - Las unidades del jugador y de la IA siguen las mismas reglas.
 - **Velocidad en foso**: en % de la velocidad en pantano, 50 por defecto (el doble de lento que en un pantano). **Armadura pesada** (piqueros, espadachines, espadachines árabes, el señor): 33 por defecto (tres veces más lento). Se aplica en cuanto un soldado entra en el agua.
 - También en tu propio foso: donde una puerta permite rodearlo, los soldados de a pie solo vadean si rodear por la puerta tarda mucho más, contando lo lentos que son en el agua (ajustable, al menos 4 veces más por defecto).
-- **La IA ataca murallas a través de fosos**: los soldados de a pie de la IA atacan murallas desde un foso lleno. Los caballeros y máquinas de asedio siguen necesitando tierra firme. Un soldado de a pie que no llega a su lugar en el foso no se pierde; ese lugar se omite un tiempo.

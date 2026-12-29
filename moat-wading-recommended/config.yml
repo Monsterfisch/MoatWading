@@ -7,9 +7,6 @@ config-sparse:
         enabled:
           contents:
             suggested-value: true
-        aiWalls:
-          contents:
-            suggested-value: true
         fillMoats:
           contents:
             suggested-value: true

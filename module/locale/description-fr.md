@@ -11,4 +11,3 @@ Les fantassins peuvent traverser les douves à pied. Ils s'y déplacent lentemen
 - Les unités du joueur et de l'IA suivent les mêmes règles.
 - **Vitesse dans les douves** : en % de la vitesse en marais, 50 par défaut (deux fois plus lent qu'en marais). **Armure lourde** (piquiers, épéistes, épéistes arabes, le seigneur) : 33 par défaut (trois fois plus lent). S'applique dès qu'un soldat entre dans l'eau.
 - Vos propres douves aussi : lorsqu'une porte permet de contourner, les fantassins ne traversent que si le détour par la porte prend beaucoup plus de temps, en comptant leur lenteur dans l'eau (réglable, au moins 4 fois plus long par défaut).
-- **L'IA attaque les murs à travers les douves** : les fantassins de l'IA attaquent les murs depuis des douves remplies. Les chevaliers et engins de siège ont toujours besoin de terre ferme. Un fantassin qui ne peut atteindre son emplacement dans les douves n'est pas perdu ; cet emplacement est ignoré pendant un moment.

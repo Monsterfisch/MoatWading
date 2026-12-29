@@ -11,4 +11,3 @@ Fußsoldaten können durch Burggräben laufen. Dort sind sie langsam, wie im Sum
 - Spieler und KI folgen denselben Regeln.
 - **Tempo im Burggraben**: in % des Sumpftempos, standardmäßig 50 (doppelt so langsam wie im Sumpf). **Schwere Rüstung** (Pikeniere, Schwertkämpfer, arabische Schwertkämpfer, der Lord): standardmäßig 33 (dreimal so langsam). Gilt sobald ein Soldat ins Wasser tritt.
 - Auch im eigenen Burggraben: führt ein Tor herum, waten Fußsoldaten nur, wenn der Weg durch ein Tor viel länger dauert, mit ihrem langsamen Tempo im Wasser gerechnet (Einstellung, standardmäßig mindestens 4-mal so lange).
-- **KI greift Mauern durch Burggräben an**: Fußsoldaten der KI greifen Mauern aus einem vollen Burggraben heraus an. Ritter und Belagerungsgeräte brauchen weiter festen Boden. Ein Fußsoldat, der seinen Platz im Graben nicht erreicht, geht nicht verloren; der Platz wird eine Weile übersprungen.

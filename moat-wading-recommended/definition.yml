@@ -1,7 +1,7 @@
 name: moat-wading-recommended
 display-name: Moat Wading Recommended
 author: Monsterfish
-version: 1.0.20
+version: 1.0.21
 type: plugin
 game:
 - SHC==1.41
@@ -11,6 +11,6 @@ family:
 meta:
   version: 1.0.0
 dependencies:
-  framework: '>=3.0.7'
+  framework: ^3.0.8
   frontend: '>=1.0.17'
-  moat-wading: ^1.0.20
+  moat-wading: ^1.0.21
