@@ -6,7 +6,7 @@ options:
   display: UCP2Switch
   contents:
     type: boolean
-    value: true
+    value: false
   header: '{{enabled}}'
   text: '{{enabled_tooltip}}'
   category:
@@ -54,23 +54,12 @@ options:
   category:
   - '{{balance_changes}}'
   - '{{cat_units}}'
-- url: moat-wading.aiWalls
-  name: moat-wading-ai-walls
-  display: UCP2Switch
-  contents:
-    type: boolean
-    value: true
-  header: '{{ai_walls}}'
-  text: '{{ai_walls_tooltip}}'
-  category:
-  - '{{balance_changes}}'
-  - '{{cat_units}}'
 - url: moat-wading.fillMoats
   name: moat-wading-fill-moats
   display: UCP2Switch
   contents:
     type: boolean
-    value: true
+    value: false
   header: '{{fill_moats}}'
   text: '{{fill_moats_tooltip}}'
   category:

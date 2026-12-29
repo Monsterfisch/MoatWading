@@ -113,8 +113,11 @@ leave_unit:
 -- queue (a step later each time) until the slow step is over: a step into, within or out of the
 -- moat takes COST steps' time. After COST - 1 rounds the tile spreads to water (STAGE 1), after
 -- as many again to land (STAGE 2). So tiles are still reached in order of time and the first
--- route found is the quickest. ROUNDS: per tile the search's number << 16 + rounds left.
+-- route found is the quickest. ROUNDS: per tile the weighted search's number (WEIGHTED, see
+-- newWeighted) << 16 + rounds left, so a tile's wait starts afresh in every weighted search.
 -- COST 1 (all the game's own searches) is the plain search; COST 0 keeps out of water.
+-- A weighted search that has put tiles back more than REQUEUE_LIMIT times gives up (not found):
+-- the probe sets the limit for its comparison, the actual route has none.
 templates.reach = [[
   mov [esp + 0x14], edx
   mov dword [STAGE], 2
@@ -122,10 +125,10 @@ templates.reach = [[
   jbe compare
   test dword [ecx*4 + TILE_FLAGS], 0x40000000
   jz compare
+  mov edi, [WEIGHTED]
   mov ebx, [ecx*4 + ROUNDS]
   mov ebp, ebx
   shr ebp, 16
-  movzx edi, word [esi + 4]
   cmp ebp, edi
   je have_wait
   mov ebx, edi
@@ -135,6 +138,10 @@ templates.reach = [[
 have_wait:
   test bx, bx
   jz compare
+  inc dword [REQUEUES]
+  mov edi, [REQUEUES]
+  cmp edi, [REQUEUE_LIMIT]
+  ja give_up
   movzx ebp, bx
   dec ebx
   mov [ecx*4 + ROUNDS], ebx
@@ -159,6 +166,30 @@ tail_ok:
 compare:
   cmp eax, [LIMIT]
   jmp RESUME
+give_up:
+  cmp eax, -1
+  jmp RESUME
+]]
+
+-- Called before every weighted search (COST above 1): its own number for ROUNDS, counted only by
+-- the simulation's searches (the cursor's plain searches do not count), and its put-back count.
+-- After 0xFFFF searches the numbers start again at 1 and ROUNDS is cleared.
+templates.newWeighted = [[
+  mov dword [REQUEUES], 0
+  mov dword [REQUEUE_LIMIT], 0xFFFFFFFF
+  inc dword [WEIGHTED]
+  cmp dword [WEIGHTED], 0xFFFF
+  jbe weighted_ok
+  pushad
+  xor eax, eax
+  mov ecx, TILES
+  mov edi, ROUNDS
+  cld
+  rep stosd
+  popad
+  mov dword [WEIGHTED], 1
+weighted_ok:
+  ret
 ]]
 
 -- ... and where it reaches a new tile: the 7 bytes movzx edx, word [esi+0x1BB14]. ecx = the
@@ -219,158 +250,6 @@ have_cost:
   pop edx
   pop ecx
   ret
-]]
-
--- recomputeAttackInfo, the AI's list of enemy walls to hack at: for each wall tile it asks
--- calculateCanPlayerUnitsNavigateToAreaFromArea(player, startArea, neighbourArea, 0) for the
--- four straight neighbours. Moat water has area 0, so a wall behind a moat never made the
--- list. This replaces that one call: for area 0 it answers whether the neighbour is moat
--- water that foot soldiers can wade to from the start area. The caller's edi is the
--- direction index and ebp the wall tile.
--- canNavigateFunctionReturnsArea floods the moat from the tile and stops at a shore whose
--- area reaches the start area. Every water tile it queued gets the answer (same moat), so
--- each moat is flooded once per list (pass = game tick + player + start area).
-templates.wallReach = [[
-  cmp dword [esp + 0x0C], 0
-  jne ORIGINAL
-  pushad
-  mov eax, [SOME_Y]
-  lea eax, [edi + eax*8]
-  mov eax, [DIRS + eax*4]
-  add eax, ebp
-  cmp eax, TILES
-  jae unreachable
-  test dword [eax*4 + TILE_FLAGS], 0x40000000
-  jz unreachable
-  mov ebx, eax
-  mov edx, [TICKS]
-  cmp edx, [LAST_TICK]
-  jne new_pass
-  mov edx, [esp + 0x24]
-  cmp edx, [LAST_PLAYER]
-  jne new_pass
-  mov edx, [esp + 0x28]
-  cmp edx, [LAST_START]
-  je same_pass
-new_pass:
-  mov edx, [TICKS]
-  mov [LAST_TICK], edx
-  mov edx, [esp + 0x24]
-  mov [LAST_PLAYER], edx
-  mov edx, [esp + 0x28]
-  mov [LAST_START], edx
-  add dword [PASS], 2
-same_pass:
-  mov edx, [STAMPS + ebx*4]
-  mov ecx, edx
-  and ecx, 0xFFFFFFFE
-  cmp ecx, [PASS]
-  jne flood
-  and edx, 1
-  mov eax, edx
-  jmp answer
-flood:
-  mov ecx, PATHFINDER
-  push dword [ecx + 0x44]
-  push dword [ecx + 0x48]
-  push dword [ecx + 0x4C]
-  movsx eax, word [Y_OF_TILE + ebx*2]
-  lea edx, [eax + eax*2]
-  mov ecx, ebx
-  sub ecx, [ROW_START + edx*4]
-  push eax
-  push ecx
-  push dword [esp + 0x3C]
-  push dword [esp + 0x3C]
-  mov ecx, PATHFINDER
-  call MOAT_FLOOD
-  mov ecx, PATHFINDER
-  pop dword [ecx + 0x4C]
-  pop dword [ecx + 0x48]
-  pop dword [ecx + 0x44]
-  xor edx, edx
-  test eax, eax
-  setnz dl
-  mov esi, [PASS]
-  or esi, edx
-  mov edi, [ecx + 0x1BB20]
-  cmp edi, TILES
-  ja marked
-  lea ebp, [ecx + 0x1BB40]
-  xor eax, eax
-mark_next:
-  cmp eax, edi
-  jae marked
-  mov ecx, [ebp + eax*4]
-  cmp ecx, TILES
-  jae skip_mark
-  mov [STAMPS + ecx*4], esi
-skip_mark:
-  inc eax
-  jmp mark_next
-marked:
-  mov [STAMPS + ebx*4], esi
-  mov eax, edx
-  jmp answer
-unreachable:
-  xor eax, eax
-answer:
-  mov [esp + 0x1C], eax
-  popad
-  ret 0x10
-]]
-
--- findEnemyWalls, the loop over the wall list: the 10 bytes mov eax, [edi] (the spot to
--- stand on) / movsx esi, word [eax*2+Y_OF_TILE]. ebx = unit*0x490.
--- A spot in moat water is passed over by units that cannot wade (knights, siege towers ...)
--- and, for a while, by everyone after a unit could not find a way to it.
-templates.wallPick = [[
-  mov eax, [edi]
-  cmp eax, TILES
-  jae keep
-  test dword [eax*4 + TILE_FLAGS], 0x40000000
-  jz keep
-  movsx esi, word [ebx + UNIT_TYPE_AT]
-  cmp esi, TYPE_COUNT
-  jae pass_over
-  cmp byte [WADERS + esi], 0
-  je pass_over
-  mov esi, [BLOCKED + eax*4]
-  test esi, esi
-  jz keep
-  neg esi
-  add esi, [TICKS]
-  inc esi
-  cmp esi, HOLD
-  jb pass_over
-keep:
-  movsx esi, word [eax*2 + Y_OF_TILE]
-  jmp RESUME
-pass_over:
-  jmp NEXT_ENTRY
-]]
-
--- assignAttackTargetsForTribe, after setDestinationForUnit failed: the 9 bytes
--- mov word [edi+LOGICAL_STATE], 3 (the game removes the unit). ebx = x, ebp = y of the spot,
--- [esp+0x2C] = the target kind (0x3F2 = walls).
--- For a wall spot in moat water the unit is kept and the spot is put on hold instead.
-templates.wallFail = [[
-  cmp dword [esp + 0x2C], 0x3F2
-  jne remove_unit
-  lea eax, [ebp + ebp*2]
-  mov eax, [ROW_START + eax*4]
-  add eax, ebx
-  cmp eax, TILES
-  jae remove_unit
-  test dword [eax*4 + TILE_FLAGS], 0x40000000
-  jz remove_unit
-  mov edx, [TICKS]
-  inc edx
-  mov [BLOCKED + eax*4], edx
-  jmp RESUME
-remove_unit:
-  mov word [edi + LOGICAL_STATE], 3
-  jmp RESUME
 ]]
 
 -- giveTribeMoveInstruction (player and AI move orders), where it checks the clicked tile's
@@ -497,6 +376,8 @@ keep_found:
 -- selected soldier (ebp, a unit index, <= 0 for none) can reach the tile, esi = the tile's
 -- wall/keep flags. When ebx is 0 the cursor turns into "can't go there" and a click sends no
 -- order at all. A foot soldier gets 1 for moat water or open ground (area not 0) too.
+-- The search's answer is kept for the same soldier, tile and target for CURSOR_TICKS game ticks,
+-- but not when the button goes up after a click (RELEASED, CLICK_STARTED): that sends the order.
 templates.cursor = [[
 if DEBUG = 1
   mov [LOG_BEFORE], ebx
@@ -526,6 +407,17 @@ end if
   jne cursor_search
   cmp edx, [CACHE_FROM]
   jne cursor_search
+  cmp dword [RELEASED], 0
+  je hover
+  cmp dword [CLICK_STARTED], 0
+  jne cursor_search
+hover:
+  push eax
+  mov eax, [TICKS]
+  sub eax, [CACHE_TICK]
+  cmp eax, CURSOR_TICKS
+  pop eax
+  jae cursor_search
   cmp dword [CACHE_RESULT], 0
   jne can_wade
   jmp resume_cursor
@@ -533,6 +425,10 @@ cursor_search:
   mov [CACHE_TILE], eax
   mov [CACHE_UNIT], ebp
   mov [CACHE_FROM], edx
+  push eax
+  mov eax, [TICKS]
+  mov [CACHE_TICK], eax
+  pop eax
   pushad
   push 0
   push CURSOR_TILES
@@ -597,8 +493,13 @@ templates.humanOrder = [[
 
 -- probe(x, y, x2, y2, unit), stdcall, returns 1 when wading is worth it. Cheapest test first:
 -- 1. Walk straight at the target over path links. If that works no route is shorter: no.
--- 2. No moat water anywhere on the map: no.
+-- 2. No moat water anywhere on the map (looked up once per game tick, WATER_TICK): no.
 -- 3. The quickest route, water steps counted at the unit's own cost. None, or a dry one: no.
+--    When that search puts tiles back more than BUDGET times, the plain moat search's route
+--    (every step counted as 1) stands in for it, its steps times the unit's cost as the time.
+--    That is no less than the quickest route's time: when step 4 finds no dry route within it,
+--    yes. When it finds one, the quickest route is searched without the limit and 3 and 4 run
+--    again with its time.
 -- 4. The same search kept out of water, up to 100 + DETOUR % of the time found in 3 (so it
 --    stays small). It arrives: no. Otherwise yes, with the cost left in PCOST for the route.
 -- Both searches count alike, so their times compare. (Up to 1.0.17 the way round came from
@@ -664,22 +565,40 @@ walk_step:
   add eax, ecx
   jmp walk
 walk_blocked:
+  mov eax, [TICKS]
+  cmp eax, [WATER_TICK]
+  je water_known
+  mov [WATER_TICK], eax
+  mov dword [WATER_SEEN], 0
   xor eax, eax
 find_water:
   test dword [eax*4 + TILE_FLAGS], 0x40000000
-  jnz has_water
+  jnz water_found
   inc eax
   cmp eax, TILES
   jb find_water
-  jmp probe_done
-has_water:
+  jmp water_known
+water_found:
+  mov dword [WATER_SEEN], 1
+water_known:
+  cmp dword [WATER_SEEN], 0
+  je probe_done
   mov esi, [ebp + 24]
   call COST_OF
   mov [PCOST], eax
   mov [COST], eax
+  call NEW_WEIGHTED
+  mov dword [REQUEUE_LIMIT], BUDGET
+  call search
+  test eax, eax
+  jnz wade_found
+  cmp dword [REQUEUES], BUDGET
+  jbe probe_done
+  mov dword [COST], 1
   call search
   test eax, eax
   jz probe_done
+wade_found:
   mov ebx, [TARGET]
   movzx eax, word [ebx*2 + DISTANCES]
   mov [WADE_STEPS], eax
@@ -694,6 +613,10 @@ trace_loop:
   jnz trace_loop
   jmp probe_done
 route_wet:
+  cmp dword [COST], 1
+  jne have_time
+  imul eax, [PCOST]
+have_time:
   imul eax, eax, 100 + DETOUR
   xor edx, edx
   mov ecx, 100
@@ -707,6 +630,18 @@ have_limit:
   call search
   test eax, eax
   jz probe_wade
+  mov eax, [REQUEUES]
+  cmp eax, [REQUEUE_LIMIT]
+  jbe land_found
+  call NEW_WEIGHTED
+  mov eax, [PCOST]
+  mov [COST], eax
+  mov dword [LIMIT], REACH
+  call search
+  test eax, eax
+  jnz wade_found
+  jmp probe_done
+land_found:
   mov eax, [TARGET]
   movzx eax, word [eax*2 + DISTANCES]
   mov [LAND_STEPS], eax
@@ -917,6 +852,7 @@ moat_mode_on:
   mov [COST], eax
   mov dword [FORCE], 0
 search:
+  call NEW_WEIGHTED
   push 0
   push 100000
   push dword [esi + 0x14]

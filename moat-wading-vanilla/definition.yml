@@ -1,0 +1,20 @@
+name: moat-wading-vanilla
+display-name: Moat Wading Vanilla
+author: Monsterfish
+version: 1.0.21
+type: plugin
+game:
+- SHC==1.41
+- SHCE==1.41
+family:
+- name: moat-wading
+  root: true
+  members:
+  - moat-wading-recommended
+  default: moat-wading-recommended
+meta:
+  version: 1.0.0
+dependencies:
+  framework: ^3.0.8
+  frontend: '>=1.0.17'
+  moat-wading: ^1.0.21

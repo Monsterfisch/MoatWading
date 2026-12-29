@@ -25,30 +25,20 @@
      the full marsh delay at once, times 100 / wadeSpeed (% of marsh speed; heavyWadeSpeed for
      pikemen, swordsmen, Arabian swordsmen and the lord).
 
-  4. AI walls through moats (aiWalls). recomputeAttackInfo builds the AI's list of enemy walls
-     to hack at; a wall counts only when the tile in front of it lies in an area the attackers
-     can reach, and moat water has area 0. Its area test there is wrapped: a neighbour in moat
-     water counts when the game's own moat flood (canNavigateFunctionReturnsArea) reaches a
-     shore connected to the attackers' area. The rest of the game's checks (height, free
-     spot, wall owner) still apply.
-     Two guards keep units alive and moving: findEnemyWalls gives moat spots only to foot
-     soldiers (knights and siege towers take land spots as before), and when a foot soldier
-     cannot find a way to its moat spot assignAttackTargetsForTribe no longer removes the
-     unit (the game does that for a failed wall order); the spot is put on hold for
-     HOLD_TICKS instead. Moat diggers, ladders, siege engines and tents use other lists and
-     are not touched.
-
-  5. Move orders (giveTribeMoveInstruction, player and AI alike) test areas for the whole group
+  4. Move orders (giveTribeMoveInstruction, player and AI alike) test areas for the whole group
      before any unit searches a route: a target with no land route was swapped for the
      nearest reachable spot (the group stopped at the moat), and a click on moat water was
      dropped. For a group led by a foot soldier both now take the game's own branch for a
      group standing in a moat: every unit is sent to the tile itself and wades there (1).
      Knights in such a group cannot wade and stay where they are.
 
-  6. The move cursor (which also sends the player's order) tests the land route for the
+  5. The move cursor (which also sends the player's order) tests the land route for the
      first selected soldier; with none it shows "can't go there" and a click sends nothing,
      so 5 never ran for the player. A foot soldier now passes for moat water and open
      ground. A spot that wading cannot reach either gets the order, and the units stay put.
+
+  getWaderTypes() returns the address of a byte per unit type (128): 0 = cannot wade,
+  1 = wades, 2 = wades at heavyWadeSpeed. It is nil while moat crossing is off.
 ]]
 
 local templates = require("templates")
@@ -56,12 +46,11 @@ local templates = require("templates")
 local MODULE_NAME = "moat-wading"
 
 local DEFAULTS = {
-  enabled = true,
+  enabled = false,
   wadeSpeed = 50,
   heavyWadeSpeed = 33,
   detour = 300,
-  aiWalls = true,
-  fillMoats = true,
+  fillMoats = false,
   logOrders = false,
 }
 
@@ -98,7 +87,6 @@ local NEXT_TILE = 0x6F8        -- unit field: the tile it is stepping onto
 local TYPE_COUNT = 128
 local REACH = 0x7FFF
 local TILES = 0x13A10          -- tiles in the game's tile layers (both exes)
-local HOLD_TICKS = 6000        -- a moat spot nobody could reach is skipped this long
 
 -- Unit fields, relative to UnitsState + unit * 0x490 (the same in both exes): the type, and
 -- where setDestinationForUnit stores the land route test's result
@@ -161,6 +149,10 @@ local CURSOR_SIZE = 6
 -- sub eax, [edx*4 + rows] (+0x4D, operand +0x50)
 local CURSOR_Y_OF_TILE = 0x46
 local CURSOR_ROWS = 0x50
+-- ... and where its click is sent when the button goes up: cmp [draggingStopped], edi / je /
+-- cmp eax, edi / mov [click started], edi / je. Only read.
+local AOB_CLICK_RELEASE = "39 3D ? ? ? ? 0F 84 ? ? ? ? 3B C7 89 3D ? ? ? ? 0F 84"
+local CLICK_RELEASED, CLICK_STARTED = 2, 16
 local CURSOR_XY_BYTES = { [0x42] = 0x0F, [0x43] = 0xBF, [0x44] = 0x0C, [0x45] = 0x45,
   [0x4A] = 0x8D, [0x4B] = 0x14, [0x4C] = 0x49, [0x4D] = 0x2B, [0x4E] = 0x04, [0x4F] = 0x95 }
 -- giveTribeMoveInstruction: mov [PathFindingState+0x98], 0 / add [tribe counter], 1 /
@@ -202,6 +194,7 @@ local MOAT_STEP_SIZE = 12
 local MOAT_STEP_FLAGS, MOAT_STEP_DX, MOAT_STEP_DY = 0x12 + 3, 0xF8 + 4, 0x11F + 4
 local CORNER_BLOCKERS = 0x0A5015B1   -- what the game keeps a unit stepping out of the moat from
 local PROBE_TILES = 100000     -- tiles each test search looks at, at most (the game's own limit)
+local CURSOR_TICKS = 10        -- a cursor answer is searched again after this many game ticks
 -- setDestinationForUnit: mov eax, [esp+0x20] / cmp eax, edx / je <same area> / cmp [climbIsIllegal]
 local AOB_SAME_AREA = "8B 44 24 20 3B C2 0F 84 ? ? ? ? 39 1D ? ? ? ? 0F 84"
 local SAME_AREA_SIZE = 12
@@ -244,38 +237,12 @@ local OWN_SPEED = 0x960        -- the unit's own delay per step (calculated: 0x9
 local AOB_HUMAN_ORDER = "8B 54 24 04 8B 4C 24 14 8B C2 69 C0 ? ? 00 00 84 C9"
 local HUMAN_ORDER_SIZE = 8
 
--- recomputeAttackInfo, the wall list's area test: movsx eax, word [edi*2+areas] /
--- mov ecx, [startArea] / mov edx, [esp+0x30] / push 0, eax, ecx, edx /
--- mov ecx, PathFindingState / call calculateCanPlayerUnitsNavigateToAreaFromArea / ...
--- UCP2's ai_attackwave option patches from +0x35 on, so the pattern ends before it.
-local AOB_WALL_AREA = "0F BF 04 7D ? ? ? ? 8B 0D ? ? ? ? 8B 54 24 30 6A 00 50 51 52 B9 ? ? ? ? E8 ? ? ? ? 85 C0 74 ? 81 BE ? ? ? ? E8 03 00 00"
-local WALL_AREA_PATHFINDER = 0x18
-local WALL_AREA_CALL = 0x1C
--- ... and a little later where it takes the neighbour tile: test eax, eax / jne /
--- mov eax, [someY] / lea ecx, [edi+eax*8] / mov eax, [ecx*4+directions] / add eax, ebp.
-local AOB_WALL_NEIGHBOUR = "85 C0 0F 85 ? ? ? ? A1 ? ? ? ? 8D 0C C7 8B 04 8D ? ? ? ? 03 C5"
-local WALL_NEIGHBOUR_SOME_Y = 9
-local WALL_NEIGHBOUR_DIRS = 19
--- canNavigateFunctionReturnsArea(player, area, x, y): floods moat water from (x, y).
-local AOB_MOAT_FLOOD = "83 EC 08 53 8B 5C 24 18 33 C0 81 FB 8F 01 00 00 56 8B F1 57 89 46 4C 89 46 48 89 46 44"
 -- findEnemyWalls' loop: cmp dword [edi+4], 9999 / jge / cmp dword [edi+8], 0 / jne /
--- mov eax, [edi] / movsx esi, word [eax*2+yOfTile] / movsx edx, word [ebx+unitY] /
--- lea ecx, [esi+esi*2] / sub eax, [ecx*4+rowStart]. The hook takes 10 bytes at +0xF; an
--- entry is passed over at +0x73 (mov eax, [esp+0x18], as after a farther entry).
+-- mov eax, [edi] / movsx esi, word [eax*2+yOfTile] / movsx edx, word [ebx+unitY] / ...
+-- Only read, for the unit type field.
 local AOB_WALL_PICK = "81 7F 04 0F 27 00 00 7D ? 83 7F 08 00 75 ? 8B 07 0F BF 34 45 ? ? ? ? 0F BF 93 ? ? ? ? 8D 0C 76 2B 04 8D ? ? ? ?"
-local WALL_PICK_SITE = 0x0F
-local WALL_PICK_SIZE = 10
-local WALL_PICK_Y_OF_TILE = 0x15
 local WALL_PICK_UNIT_Y = 0x1C
-local WALL_PICK_ROW_START = 0x26
-local WALL_PICK_NEXT = { 0x73, { 0x8B, 0x44, 0x24, 0x18 } }
 local UNIT_Y_TO_TYPE = 0x6DA - 0x6A2
--- assignAttackTargetsForTribe: call setDestinationForUnit / test eax, eax / jne +9 /
--- mov word [edi+logicalState], 3 (9 bytes at +9).
-local AOB_WALL_FAIL = "E8 ? ? ? ? 85 C0 75 09 66 C7 87 ? ? ? ? 03 00 0F BF 87"
-local WALL_FAIL_SITE = 9
-local WALL_FAIL_SIZE = 9
-local WALL_FAIL_STATE = 12
 -- The game tick counter: mov ecx, [edi+0x998] / mov edx, [ticks] in updateUnits.
 local AOB_TICKS = "8B 8F 98 09 00 00 8B 15 ? ? ? ?"
 local TICKS_OPERAND = 8
@@ -286,12 +253,6 @@ local TICKS_OPERAND = 8
 
 local function scan(pattern, purpose)
   local found, address = pcall(core.AOBScan, pattern)
-  if not found or not address then error(purpose .. " not found", 0) end
-  return address
-end
-
-local function scan_from(pattern, start, purpose)
-  local found, address = pcall(core.AOBScan, pattern, start, start + 0x100)
   if not found or not address then error(purpose .. " not found", 0) end
   return address
 end
@@ -320,12 +281,24 @@ local function assemble(script, values)
   return core.allocateAssembly(script, used)
 end
 
+-- Code writes wait in `patches` until every site of their feature is found (see enable).
+local patches = {}
+
 local function jumpTo(address, target, size)
   local code = { 0xE9, core.itob(core.getRelativeAddress(address, target, -5)) }
   for _ = 6, size do
     code[#code + 1] = 0x90
   end
-  core.writeCode(address, code)
+  patches[#patches + 1] = { address, code }
+end
+
+-- Runs one optional feature; when one of its sites is missing, its patches are dropped.
+local function optional(name, install)
+  local mark = #patches
+  local ok, problem = pcall(install)
+  if ok then return end
+  for index = #patches, mark + 1, -1 do patches[index] = nil end
+  log(ERROR, "Moat Wading: " .. name .. " is off: " .. tostring(problem))
 end
 
 -- A cdecl function with no arguments that runs `callback` in lua (only for the log).
@@ -436,6 +409,9 @@ end
 ---------------------------------------------------------------------------------------
 -- Enable
 ---------------------------------------------------------------------------------------
+
+-- Set once moat crossing is installed (see getWaderTypes).
+local waderTypes = nil
 
 local function enable(self, config)
   if not setting(config, "enabled") then
@@ -557,6 +533,7 @@ local function enable(self, config)
       expectByte(pick + SEARCH_PICK_AFTER + index - 1, byte, "doPathfinding after its searches")
     end
     local cursor = scan(AOB_CURSOR, "the troops' move cursor")
+    local release = scan(AOB_CLICK_RELEASE, "the move cursor's click")
     for offset, byte in pairs(CURSOR_XY_BYTES) do
       expectByte(cursor + offset, byte, "the move cursor's tile to x / y")
     end
@@ -571,6 +548,20 @@ local function enable(self, config)
     local cost, limit, stage = cell(), cell(), cell()
     core.writeInteger(cost, 1)
     core.writeInteger(limit, REACH)
+    local ticks = core.readInteger(scan(AOB_TICKS, "the game tick counter") + TICKS_OPERAND)
+    local rounds, weighted, waterTick, cacheTile = core.allocate(TILES * 4, true), cell(), cell(), cell()
+    local requeues, requeueLimit = cell(), cell()
+    local newWeighted = assemble(templates.newWeighted, {
+      ROUNDS = rounds, WEIGHTED = weighted, REQUEUES = requeues, REQUEUE_LIMIT = requeueLimit, TILES = TILES,
+    })
+    -- Every map or save load starts these afresh (Map Extensions calls this function).
+    local function newGame()
+      core.setMemory(rounds, 0, TILES * 4)
+      core.writeInteger(weighted, 0)
+      core.writeInteger(waterTick, -1)
+      core.writeInteger(cacheTile, -1)
+    end
+    newGame()
     local parent = core.allocate(TILES * 4, true)
     local rows = core.readInteger(moatSearch + MOAT_SEARCH_ROWS[1] + 6)
     local distances = core.readInteger(moatSearch + MOAT_SEARCH_STEPS[1] + 4)
@@ -579,7 +570,8 @@ local function enable(self, config)
     local links = core.readInteger(moatSearch + MOAT_SEARCH_LINKS)
     jumpTo(reach, assemble(templates.reach, {
       STAGE = stage, COST = cost, LIMIT = limit, TILE_FLAGS = flags, TILES = TILES,
-      ROUNDS = core.allocate(TILES * 4, true), DISTANCES = distances,
+      ROUNDS = rounds, WEIGHTED = weighted, REQUEUES = requeues, REQUEUE_LIMIT = requeueLimit,
+      DISTANCES = distances,
       ADVANCE = moatSearch + MOAT_SEARCH_ADVANCE, RESUME = reach + REACH_SIZE,
     }), REACH_SIZE)
     jumpTo(moatSearch + MOAT_SEARCH_REACHED, assemble(templates.reached, {
@@ -594,7 +586,9 @@ local function enable(self, config)
       COST_OF = costOf, START = cell(), TARGET = cell(), RESULT = cell(),
       WADE_STEPS = cell(), LAND_STEPS = cell(),
       PROBE_TILES = PROBE_TILES, PATHFINDER = pathfinder, MOAT_SEARCH = moatSearch,
-      REACH = REACH, DETOUR = detour,
+      REACH = REACH, DETOUR = detour, NEW_WEIGHTED = newWeighted,
+      REQUEUES = requeues, REQUEUE_LIMIT = requeueLimit, BUDGET = PROBE_TILES,
+      TICKS = ticks, WATER_TICK = waterTick, WATER_SEEN = cell(),
     }))
     jumpTo(across, assemble(templates.moveAcross, with({
       UNITS = unitTypeAt - UNIT_TYPE,
@@ -621,15 +615,17 @@ local function enable(self, config)
       AREA_MAP = areaMap,
       UNIT_TILE_AT = unitTypeAt - UNIT_TYPE + UNIT_TILE,
       UNIT_X_AT = unitTypeAt - UNIT_TYPE + UNIT_X, UNIT_Y_AT = unitTypeAt - UNIT_TYPE + UNIT_Y,
-      CACHE_TILE = core.allocate(4, true), CACHE_UNIT = core.allocate(4, true),
+      CACHE_TILE = cacheTile, CACHE_UNIT = core.allocate(4, true),
       CACHE_FROM = core.allocate(4, true), CACHE_RESULT = core.allocate(4, true),
+      CACHE_TICK = cell(), TICKS = ticks, CURSOR_TICKS = CURSOR_TICKS,
+      RELEASED = core.readInteger(release + CLICK_RELEASED), CLICK_STARTED = core.readInteger(release + CLICK_STARTED),
       CURSOR_TILES = PROBE_TILES, PATHFINDER = pathfinder, MOAT_SEARCH = moatSearch,
       Y_OF_TILE = core.readInteger(cursor + CURSOR_Y_OF_TILE),
       ROWS = core.readInteger(cursor + CURSOR_ROWS),
       RESUME = cursor + CURSOR_SIZE,
     })), CURSOR_SIZE)
     jumpTo(pick, assemble(templates.searchPick, {
-      FORCE = force, MOAT_SEARCH = moatSearch, COST = cost,
+      FORCE = force, MOAT_SEARCH = moatSearch, COST = cost, NEW_WEIGHTED = newWeighted,
       USUAL_COST = math.max(1, (USUAL_SPEED + MARSH_DELAY) * 100 // (percent * USUAL_SPEED)),
       ROWS = rows, DISTANCES = distances, VISITED = visited, PARENT = parent,
       AFTER = pick + SEARCH_PICK_AFTER, RESUME = pick + SEARCH_PICK_SIZE,
@@ -672,70 +668,8 @@ local function enable(self, config)
       }), HUMAN_ORDER_SIZE)
     end
 
-    if setting(config, "aiWalls") then
-      local area = scan(AOB_WALL_AREA, "the AI wall list's area test")
-      local call = area + WALL_AREA_CALL
-      expectByte(call, 0xE8, "the AI wall list's area test")
-      local neighbour = scan_from(AOB_WALL_NEIGHBOUR, area, "the AI wall list's neighbour tile")
-      local pick = scan(AOB_WALL_PICK, "findEnemyWalls")
-      local nextEntry = pick + WALL_PICK_NEXT[1]
-      for index, byte in ipairs(WALL_PICK_NEXT[2]) do
-        expectByte(nextEntry + index - 1, byte, "findEnemyWalls' next entry")
-      end
-      local fail = scan(AOB_WALL_FAIL, "assignAttackTargetsForTribe's failed order")
-      local ticks = core.readInteger(scan(AOB_TICKS, "the game tick counter") + TICKS_OPERAND)
-      local yOfTile = core.readInteger(pick + WALL_PICK_Y_OF_TILE)
-      local rowStart = core.readInteger(pick + WALL_PICK_ROW_START)
-      local blocked = core.allocate(TILES * 4, true)
-      local state = core.allocate(16, true)
-
-      local wrapper = assemble(templates.wallReach, {
-        ORIGINAL = (call + 5 + core.readInteger(call + 1)) & 0xFFFFFFFF,
-        SOME_Y = core.readInteger(neighbour + WALL_NEIGHBOUR_SOME_Y),
-        DIRS = core.readInteger(neighbour + WALL_NEIGHBOUR_DIRS),
-        TILES = TILES,
-        TILE_FLAGS = flags,
-        TICKS = ticks,
-        LAST_TICK = state,
-        LAST_PLAYER = state + 4,
-        LAST_START = state + 8,
-        PASS = state + 12,
-        STAMPS = core.allocate(TILES * 4, true),
-        PATHFINDER = core.readInteger(area + WALL_AREA_PATHFINDER),
-        Y_OF_TILE = yOfTile,
-        ROW_START = rowStart,
-        MOAT_FLOOD = scan(AOB_MOAT_FLOOD, "canNavigateFunctionReturnsArea"),
-      })
-      local pickCode = assemble(templates.wallPick, {
-        TILES = TILES,
-        TILE_FLAGS = flags,
-        UNIT_TYPE_AT = core.readInteger(pick + WALL_PICK_UNIT_Y) - UNIT_Y_TO_TYPE,
-        TYPE_COUNT = TYPE_COUNT,
-        WADERS = waders,
-        BLOCKED = blocked,
-        TICKS = ticks,
-        HOLD = HOLD_TICKS,
-        Y_OF_TILE = yOfTile,
-        RESUME = pick + WALL_PICK_SITE + WALL_PICK_SIZE,
-        NEXT_ENTRY = nextEntry,
-      })
-      local failCode = assemble(templates.wallFail, {
-        ROW_START = rowStart,
-        TILES = TILES,
-        TILE_FLAGS = flags,
-        TICKS = ticks,
-        BLOCKED = blocked,
-        LOGICAL_STATE = core.readInteger(fail + WALL_FAIL_STATE),
-        RESUME = fail + WALL_FAIL_SITE + WALL_FAIL_SIZE,
-      })
-      core.writeCode(call, { 0xE8, core.itob(core.getRelativeAddress(call, wrapper, -5)) })
-      jumpTo(pick + WALL_PICK_SITE, pickCode, WALL_PICK_SIZE)
-      jumpTo(fail + WALL_FAIL_SITE, failCode, WALL_FAIL_SIZE)
-      log(INFO, "Moat Wading: AI foot soldiers attack walls through moats.")
-    end
-
     local fill = 0
-    if setting(config, "fillMoats") then
+    if setting(config, "fillMoats") then optional("filling enemy moats", function()
       local diggers = core.allocate(TYPE_COUNT, true)
       for _, kind in ipairs(DIGGER_TYPES) do core.writeByte(diggers + kind, 1) end
       local search = scan(AOB_FILL_SEARCH, "findNearestFriendlyMoatTileForDigging")
@@ -759,7 +693,7 @@ local function enable(self, config)
       for name, offset in pairs(FILL_FIELDS) do fillValues[name] = offset end
       fill = assemble(templates.fill, fillValues)
       log(INFO, "Moat Wading: diggers fill enemy moats instead of wading.")
-    end
+    end) end
 
     do
       jumpTo(speed + SPEED_SITE, assemble(templates.speed, {
@@ -778,7 +712,15 @@ local function enable(self, config)
         RESUME = speed + SPEED_SITE + SPEED_SIZE,
       }), SPEED_SIZE)
     end
+    modules["map-extensions"]:registerSection(MODULE_NAME, {
+      initialize = newGame,
+      deserialize = newGame,
+      serialize = function() end,
+    })
+    for _, patch in ipairs(patches) do core.writeCode(patch[1], patch[2]) end
+    waderTypes = waders
   end)
+  patches = {}
   if not ok then
     log(ERROR, "Moat Wading could not start: " .. tostring(problem))
     return
@@ -789,4 +731,5 @@ end
 return {
   enable = enable,
   disable = function(self, config) end,
-}
+  getWaderTypes = function(self) return waderTypes end,
+}, { public = { "getWaderTypes" } }
